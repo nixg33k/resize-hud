@@ -5,6 +5,37 @@ const Meta = imports.gi.Meta;
 const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
 const GObject = imports.gi.GObject;
+const GLib = imports.gi.GLib;
+
+// ICCCM WM_SIZE_HINTS resize-increment fields (set by terminal emulators so
+// they snap-resize to whole character cells) aren't exposed via Meta.Window's
+// GI API, so read them the same way `xprop` does. Classic X11 WMs (twm, old
+// KWin/Metacity) used this to show resize feedback in columns×rows rather
+// than pixels for these apps; Cinnamon's own built-in ResizePopup doesn't.
+function _getCellHints(metaWindow) {
+    try {
+        let xid = metaWindow.get_xwindow();
+        let [ok, out] = GLib.spawn_command_line_sync("xprop -id " + xid + " WM_NORMAL_HINTS");
+        if (!ok)
+            return null;
+        let text = imports.byteArray.toString(out);
+        let incMatch = text.match(/resize increment:\s*(\d+)\s*by\s*(\d+)/);
+        let baseMatch = text.match(/base size:\s*(\d+)\s*by\s*(\d+)/);
+        if (!incMatch)
+            return null;
+        let widthInc = parseInt(incMatch[1]), heightInc = parseInt(incMatch[2]);
+        if (widthInc <= 1 && heightInc <= 1)
+            return null;
+        return {
+            widthInc: widthInc,
+            heightInc: heightInc,
+            baseWidth: baseMatch ? parseInt(baseMatch[1]) : 0,
+            baseHeight: baseMatch ? parseInt(baseMatch[2]) : 0
+        };
+    } catch (e) {
+        return null;
+    }
+}
 
 // Mouse-driven resize grab ops (as opposed to the single KEYBOARD_RESIZING_*
 // family Cinnamon's own Alt+F8 popup already handles via 'show-resize-popup').
@@ -37,9 +68,16 @@ class ResizeHudPopup extends St.Widget {
         Main.uiGroup.add_actor(this);
     }
 
-    update(metaWindow) {
+    update(metaWindow, cellHints) {
         let rect = metaWindow.get_frame_rect();
-        this._label.set_text("%d × %d".format(rect.width, rect.height));
+        if (cellHints) {
+            let clientRect = metaWindow.frame_rect_to_client_rect(rect);
+            let cols = Math.round((clientRect.width - cellHints.baseWidth) / cellHints.widthInc);
+            let rows = Math.round((clientRect.height - cellHints.baseHeight) / cellHints.heightInc);
+            this._label.set_text("%d × %d".format(cols, rows));
+        } else {
+            this._label.set_text("%d × %d".format(rect.width, rect.height));
+        }
         this.set_position(rect.x, rect.y);
         this.set_size(rect.width, rect.height);
     }
@@ -47,6 +85,7 @@ class ResizeHudPopup extends St.Widget {
 
 let popup = null;
 let grabbedWindow = null;
+let cellHints = null;
 let sizeChangedId = 0;
 let positionChangedId = 0;
 let beginId = 0;
@@ -62,6 +101,7 @@ function _cleanup() {
     sizeChangedId = 0;
     positionChangedId = 0;
     grabbedWindow = null;
+    cellHints = null;
 
     if (popup) {
         popup.destroy();
@@ -82,12 +122,13 @@ function _onGrabBegin(display) {
         return;
 
     grabbedWindow = metaWindow;
+    cellHints = _getCellHints(metaWindow);
     popup = new ResizeHudPopup();
-    popup.update(metaWindow);
+    popup.update(metaWindow, cellHints);
 
     let onChange = () => {
         if (popup)
-            popup.update(metaWindow);
+            popup.update(metaWindow, cellHints);
     };
     sizeChangedId = metaWindow.connect('size-changed', onChange);
     positionChangedId = metaWindow.connect('position-changed', onChange);
