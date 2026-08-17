@@ -1,0 +1,8 @@
+{
+    "uuid": "resize-hud@tmano",
+    "name": "Resize HUD",
+    "description": "Shows a window size (W × H) popup while resizing with the mouse, matching Cinnamon's built-in Alt+F8 keyboard-resize popup.",
+    "version": "1.0",
+    "cinnamon-version": ["6.0", "6.2", "6.4", "6.6"],
+    "url": "https://github.com/nixg33k/resize-hud"
+}
